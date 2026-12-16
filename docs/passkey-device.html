@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latch passkey x Trustless Work escrow (Stellar testnet)</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #111; }
+  h1 { font-size: 1.3rem; } h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+  button { font: inherit; padding: .45rem .9rem; margin: .2rem .3rem .2rem 0; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  code, pre { font: 12.5px/1.45 ui-monospace, monospace; }
+  pre#log { background: #f4f4f4; padding: .8rem; white-space: pre-wrap; word-break: break-all; max-height: 420px; overflow: auto; }
+  .note { color: #555; font-size: .9rem; }
+  .row { margin: .4rem 0; }
+</style>
+</head>
+<body>
+<h1>Latch passkey signs a Trustless Work escrow (Stellar testnet)</h1>
+<p class="note">Served only from <code>http://localhost</code> by <code>node passkey/server.mjs</code>. Your passkey stays on your device.
+The page asks the local server for each Soroban auth digest, your device signs it with WebAuthn, and the server submits the transaction
+(the server's testnet G key is the fee payer, like Latch's relayer). Testnet only.</p>
+
+<h2>1. Passkey and smart account</h2>
+<div class="row">
+  <button id="btnRegister">Create a passkey</button>
+  <button id="btnAccount" disabled>Deploy a Latch smart account for this passkey</button>
+  <button id="btnForget">Forget saved passkey</button>
+</div>
+<div class="note" id="who">No passkey yet.</div>
+
+<h2>2. Escrow</h2>
+<div class="row">
+  <button data-escrow="single" disabled>New single-release escrow</button>
+  <button data-escrow="multi" disabled>New multi-release escrow (2 milestones)</button>
+</div>
+<div class="row">
+  <button data-action="fund" disabled>Fund (passkey signs)</button>
+  <button data-action="approve" disabled>Approve milestone(s) (passkey signs)</button>
+  <button data-action="release" disabled>Release funds (passkey signs)</button>
+</div>
+
+<h2>Log</h2>
+<pre id="log"></pre>
+
+<script>
+// ---------- encoders (same as latch-web lib/demo/webauthn-codec.ts) ----------
+const hex = (u8) => Array.from(new Uint8Array(u8), (b) => b.toString(16).padStart(2, '0')).join('');
+const unhex = (h) => new Uint8Array(h.match(/../g).map((x) => parseInt(x, 16)));
+const b64u = (u8) => btoa(String.fromCharCode(...new Uint8Array(u8))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+
+/** Register a P-256 passkey. Returns key_data for Latch's WebAuthn verifier: 65-byte 0x04 public key || credential id. */
+window.latchRegister = async function (name = 'latch-proof') {
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { id: location.hostname, name: 'Latch x Trustless Work proof' },
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name, displayName: name },
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }], // ES256 = secp256r1
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+    attestation: 'none', timeout: 120000,
+  } });
+  if (cred.response.getPublicKeyAlgorithm() !== -7) throw new Error('authenticator did not return a P-256 key');
+  const spki = new Uint8Array(cred.response.getPublicKey());
+  const pub = spki.slice(spki.length - 65); // SPKI for P-256 ends with the 65-byte uncompressed point
+  if (pub[0] !== 0x04) throw new Error('unexpected public key encoding');
+  const rawId = new Uint8Array(cred.rawId);
+  return { credentialId: b64u(rawId), publicKeyHex: hex(pub), keyDataHex: hex(pub) + hex(rawId) };
+};
+
+/** Sign a 32-byte digest: challenge = digest, exactly as latch-web's passkeyAssertion does. Returns the raw assertion parts. */
+window.latchSign = async function (digestHex, credentialId) {
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: unhex(digestHex), rpId: location.hostname, userVerification: 'required', timeout: 120000,
+    allowCredentials: [{ type: 'public-key', id: unb64u(credentialId) }],
+  } });
+  return { authenticatorDataHex: hex(a.response.authenticatorData), clientDataJSONHex: hex(a.response.clientDataJSON), signatureDerHex: hex(a.response.signature) };
+};
+
+// ---------- manual device flow ----------
+const $ = (s) => document.querySelector(s);
+const log = (...m) => { $('#log').textContent += m.map((x) => typeof x === 'string' ? x : JSON.stringify(x, null, 1)).join(' ') + '\n'; $('#log').scrollTop = 1e9; };
+const st = JSON.parse(localStorage.getItem('latch-proof') || '{}');
+const save = () => { localStorage.setItem('latch-proof', JSON.stringify(st)); render(); };
+function render() {
+  $('#who').textContent = st.cred ? 'Passkey ' + st.cred.credentialId.slice(0, 16) + '...' + (st.account ? '  |  smart account ' + st.account : '  |  no smart account yet') + (st.escrow ? '  |  escrow ' + st.escrow + ' (' + st.kind + ')' : '') : 'No passkey yet.';
+  $('#btnAccount').disabled = !st.cred;
+  document.querySelectorAll('[data-escrow]').forEach((b) => b.disabled = !st.account);
+  document.querySelectorAll('[data-action]').forEach((b) => b.disabled = !st.escrow);
+}
+async function api(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+const busy = (fn) => async (ev) => { const b = ev.target; b.disabled = true; try { await fn(b); } catch (e) { log('ERROR', String(e.message || e)); } finally { render(); } };
+$('#btnRegister').onclick = busy(async () => { st.cred = await window.latchRegister('latch-device-' + Date.now()); delete st.account; delete st.escrow; save(); log('passkey created', st.cred); });
+$('#btnForget').onclick = () => { localStorage.removeItem('latch-proof'); location.reload(); };
+$('#btnAccount').onclick = busy(async () => { log('deploying Latch smart account ...'); const r = await api('/api/account', { keyDataHex: st.cred.keyDataHex }); st.account = r.account; save(); log('smart account', r); });
+document.querySelectorAll('[data-escrow]').forEach((b) => b.onclick = busy(async (b) => {
+  log('creating ' + b.dataset.escrow + ' escrow ...'); const r = await api('/api/escrow', { kind: b.dataset.escrow, account: st.account }); st.escrow = r.escrow; st.kind = b.dataset.escrow; save(); log('escrow', r);
+}));
+document.querySelectorAll('[data-action]').forEach((b) => b.onclick = busy(async (b) => {
+  // The server starts the transaction and pauses inside the smart account's auth step until this device signs the digest.
+  let r = await api('/api/action', { action: b.dataset.action, account: st.account, escrow: st.escrow, kind: st.kind, keyDataHex: st.cred.keyDataHex });
+  while (r.digestHex) {
+    log(r.label + ': passkey signs auth digest ' + r.digestHex);
+    const assertion = await window.latchSign(r.digestHex, st.cred.credentialId);
+    r = await api('/api/sign', { job: r.job, assertion });
+  }
+  log(r.results || r);
+}));
+render();
+</script>
+</body>
+</html>
