@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["account", "verifier", "fn-policy"]
+
+[workspace.dependencies]
+soroban-sdk = "=26.1.0"
+stellar-accounts = "=0.7.3"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
