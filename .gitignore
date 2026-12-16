@@ -9,6 +9,10 @@ state/
 # at commit ec4182547a0258d4f81694fa596ab90c11a06bd0. Do not commit their source.
 tw-contracts/
 
+# Trustless Work multi-release v1 contracts, cloned by scripts/setup-tw-multi.sh
+# at commit 2e30adc7fd29045c0c73631c13dedabb106685e5. Do not commit their source.
+tw-multi/
+
 .env
 .env.*
 .DS_Store
