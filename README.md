@@ -1,10 +1,10 @@
 # Trustless Work escrow driven by a smart account (C…): Stellar testnet proof
 
-Recorded on Stellar testnet on 16 Dec 2026. Testnet only.
+Recorded on Stellar testnet on 16 Dec 2026 (parts 1 and 2) and 17 Dec 2026 (part 3). Testnet only.
 
 A Soroban smart account (a `C…` contract address) built on OpenZeppelin `stellar-accounts` **0.7.3** is the funder, approver, release signer and receiver of Trustless Work **single-release** and **multi-release v1** escrows. Part 2 adds a milestone-scoped agent key, a 2-of-2 multisig approver, and negative tests that fail on-chain. The account calls Trustless Work's contract directly. Their hosted API, which rejects `C` addresses, is not used.
 
-The account library and version are the ones Latch uses. Latch's deployed contracts, policies, and relayer are not.
+Parts 1 and 2 sign with an Ed25519 test key. **Part 3 signs with a real WebAuthn passkey (secp256r1), verified on-chain by Latch's own smart-account and WebAuthn-verifier contracts**, on fresh single-release and multi-release escrows. Latch's relayer and deployed instances are not used.
 
 ## What this proves
 
@@ -17,17 +17,18 @@ On testnet, Trustless Work's escrow contracts, built from their source at the co
 - **Escrow- and milestone-scoped agent key (multi-release).** A key on C1 can call only `approve_milestone`, only on M1, and only for **milestone index 1**. It approved milestone 1. It was rejected on-chain for milestone 0, a token transfer, adding a context rule, and `release_milestone_funds`.
 - **2-of-2 multisig approver.** C3 is a smart account whose rule has two signers and OpenZeppelin's `simple_threshold` policy set to 2. As approver of escrow M2, C3 was **rejected on-chain with one signature** and **succeeded with two**.
 - **Negative tests are now real on-chain failures.** Five unauthorized calls were submitted without letting a failed simulation stop them. Each was included in a ledger with status `FAILED` (`invoke_host_function: trapped`) and has a transaction hash. The policy or account error code appears in that transaction's diagnostic events. The part 1 negatives are still simulations, as before.
+- **Passkeys through Latch's contracts (part 3).** A WebAuthn passkey created in a real browser ceremony is the only signer of a Latch smart account. That account funded, approved and released a fresh single-release escrow and a fresh two-milestone multi-release escrow. A wrong challenge and a tampered `clientDataJSON` both failed on-chain. See "Part 3".
 - **No contract function exercised in this run rejected a C address.** On these paths, role checks are an `Address` comparison followed by `require_auth()`.
 
 ## What this does not prove
 
-- **No real passkey or extension signing.** Every signer is an Ed25519 test key behind OpenZeppelin's external verifier, standing in for a WebAuthn verifier. No browser extension, wallet UI or SEP-43 `signAuthEntry` implementation is involved.
+- **Hardware passkeys and extension signing.** Parts 1 and 2 use Ed25519 test keys. Part 3 uses real WebAuthn signatures from Chrome's virtual authenticator, not a hardware device (see "Part 3"). No browser extension, wallet UI or SEP-43 `signAuthEntry` implementation is involved.
 - **The Trustless Work API and Backoffice.** Neither was called. As far as their docs and published findings show, the hosted API rejects `C` addresses, so this proof calls the contracts directly. The escrows were created by **our own instances** of their factory functions, not by the Backoffice. See "API / Backoffice" below.
 - **Trustless Work's own deployed factory.** The testnet factory IDs recorded in their repo (`CAIPWHTQ…` for multi-release v1, `CBMEZ3FE…` for the others) return "Contract not found" on testnet RPC today. Every contract here was deployed by this script from their source.
 - **Multi-release v2** (`multi-release-main-v2`, with arrays of approvers and release signers) was not run. Multi-release v1 worked, so we did not fall back to v2.
 - **Disputes.** `dispute_milestone`, `resolve_milestone_dispute`, `resolve_dispute` and `withdraw_remaining_funds` were not run with a C in the dispute-resolver role.
 - **Viewer rendering in a browser.** The Viewer link format and data path were checked against the Viewer's source code and testnet RPC (see "Viewer"), but no browser loaded the pages.
-- **Latch's production contracts and relayer.** This run deploys the contracts in `sa/` and uses a testnet G account as the transaction source and fee payer. It does not use Latch's deployed wasm, policies or relayer.
+- **Latch's production deployment and relayer.** Parts 1 and 2 deploy the contracts in `sa/`. Part 3 deploys Latch's smart account and WebAuthn verifier built from source, but not Latch's factory, deployed instances, policies or relayer. A testnet G account is the transaction source and fee payer throughout.
 - **Timelocks.** OpenZeppelin `stellar-accounts` 0.7.3 has no timelock policy, and none was built (see "Multisig and timelock").
 - **Part 1 negatives** (6n1–6n6) are simulations. Only the part 2 negatives (8n1–8n5) are on-chain failures.
 
@@ -234,6 +235,132 @@ These transactions were **submitted to the network and included in a ledger with
 - **Timelock.** 0.7.3 has **no timelock policy**. The closest built-in is a context rule's `valid_until` ledger, which is an *expiry*, not a delay. A "not before ledger N" or "approval takes effect after a delay" rule would need a custom policy (not built here). A real delay also needs a two-step flow (propose, then execute), because a policy only sees one authorization at a time.
 - **Milestone binding.** Cheap and done, but positional. The policy reads argument 0 as the milestone index, which matches multi-release v1 `approve_milestone(milestone_index, approver)`. Multi-release v2 uses `approve_milestones(Vec<u32>, …)`, which would need a small change to check every index in the vector.
 
+## Part 3: real WebAuthn passkeys through Latch's own contracts (`run3.mjs`)
+
+Recorded on Stellar testnet on 17 Dec 2026. Testnet only.
+
+Parts 1 and 2 used an Ed25519 test key in place of a passkey. Part 3 replaces it with a **WebAuthn passkey (ES256 / secp256r1)** created and used through genuine `navigator.credentials.create()` and `navigator.credentials.get()` ceremonies, verified on-chain by **Latch's own contracts**:
+
+- **Smart account:** `latch-smart-account` from [3K1-Labs/latch-contracts](https://github.com/3K1-Labs/latch-contracts) at `7b2e669`. It is built on OpenZeppelin `stellar-accounts` 0.7.3 (`do_check_auth`), so the escrow flow and the auth digest are unchanged from parts 1 and 2. Latch adds that the admin rule (id 0) can never be removed or given an expiry.
+- **Verifier:** `latch-verifiers/webauthn-verifier` at the same commit, a fresh instance deployed by this run. It checks `type == "webauthn.get"`, `challenge == base64url(auth digest)`, the user-present and user-verified flags, backup-flag consistency, and then the P-256 signature over `sha256(authenticatorData ‖ sha256(clientDataJSON))` with the host's `secp256r1_verify`.
+- **Why not OpenZeppelin's example verifier:** not needed. Latch's account and verifier are on the same 0.7.3 crate as the escrow proof, so they dropped straight in.
+- Both wasms were built from source with `scripts/setup-latch-contracts.sh` (`stellar contract build --optimize`). Their hashes (`554ec873…` for the account, `40a1203e…` for the verifier) differ from the archived artifacts in `latch-contracts/deployments/artifacts/` (`85f4e1d7…`, `dc4a5393…`), most likely because of a different toolchain or optimizer version. The archived artifacts were not deployed.
+
+### How the passkey signs
+
+The client side follows Latch's web frontend (`latch-web`: `lib/demo/live-adapter.ts` and `lib/demo/webauthn-codec.ts`):
+
+1. **Registration.** `navigator.credentials.create` with `alg: -7` (ES256), `residentKey: "required"`, `userVerification: "required"`. The 65-byte uncompressed public key comes from `getPublicKey()` (SPKI). The signer's `key_data` is `0x04 ‖ X ‖ Y ‖ credentialId`, as Latch stores it. The verifier strips the credential id for duplicate detection.
+2. **Account.** A fresh Latch smart account is deployed with rule 0 (`Default`) whose only signer is `External(Latch WebAuthn verifier, key_data)`. The rule as stored on-chain was read back with `get_context_rule(0)` and recorded.
+3. **Signing.** For each auth entry addressed to the account, the script computes the 0.7.3 auth digest `sha256(payload ‖ XDR(Vec<u32>(context_rule_ids)))` and calls `navigator.credentials.get({ challenge: digest, allowCredentials: [credential], userVerification: "required" })`. The challenge is the raw 32-byte digest, exactly as `latch-web` passes it.
+4. **Encoding.** The DER signature is converted to 64-byte `r ‖ s` with **s normalized to the low half** of the curve order (Soroban's `secp256r1_verify` rejects high-S). Then `WebAuthnSigData { authenticator_data, client_data, signature }` is XDR-encoded and used as the signer's bytes in `AuthPayload { context_rule_ids, signers }`. In this run, **4 of the 8** assertions came back high-S and were normalized, so this step is required in practice, not just in theory.
+
+A sample assertion from the run (`fund_escrow` on S):
+
+```json
+{"type":"webauthn.get","challenge":"4glmLzUwwzNLdwJmq1gzWU7nAFbWaECWlS_NoVlKqlE","origin":"http://localhost:8787","crossOrigin":false}
+```
+
+The challenge is `base64url(e209662f…aa51)`, the auth digest for that entry. The authenticator flags byte was `0x05` (user present + user verified) on every assertion.
+
+### The authenticator: honest caveat
+
+The run is automated in headless Chrome 157 with a **CDP virtual authenticator** (`WebAuthn.addVirtualAuthenticator`: protocol `ctap2`, transport `internal`, resident keys, user verification on). Chrome runs the real WebAuthn ceremony, builds `clientDataJSON` itself, and the authenticator produces a **genuine ES256 signature** that Latch's verifier checks on-chain. What it is not is a hardware device: the private key lives in Chrome's process memory instead of a Secure Enclave, TPM or security key, and "user verification" is simulated rather than a real fingerprint or PIN. On-chain, the two are indistinguishable, because the verifier sees the same bytes either way. To repeat it with a real device, use the local page below.
+
+### Contract IDs (part 3)
+
+| Contract | ID |
+|---|---|
+| Latch WebAuthn verifier (fresh) | [`CBG6IBJIQASAFNT3IVN7MFNM6CYW27FPFGDDXJW7LN5UGNUHQIL3WXUZ`](https://stellar.expert/explorer/testnet/contract/CBG6IBJIQASAFNT3IVN7MFNM6CYW27FPFGDDXJW7LN5UGNUHQIL3WXUZ) |
+| Passkey smart account **P** (Latch `smart_account`) | [`CAUVC62UDX7LY55M2TM5ZDVCRDHSKBDE7CBNQKMC6G5LNQRB743RHAQY`](https://stellar.expert/explorer/testnet/contract/CAUVC62UDX7LY55M2TM5ZDVCRDHSKBDE7CBNQKMC6G5LNQRB743RHAQY) |
+| Single-release escrow **S** (approver = release signer = P, receiver = C2) | [`CD6MC6KIBPTZ4INMKU5WO7YNC6O256AVEJHZ6ICXXTUYHZIQI2RYFHH7`](https://stellar.expert/explorer/testnet/contract/CD6MC6KIBPTZ4INMKU5WO7YNC6O256AVEJHZ6ICXXTUYHZIQI2RYFHH7) |
+| Multi-release v1 escrow **MR** (approver = release signer = P, 2 × 1.5 USDC → C2) | [`CB35BC5YGTJB4UUB7K4K7C37ENOGTB73BCUMTUX73YM5VOIMBYMRIXW2`](https://stellar.expert/explorer/testnet/contract/CB35BC5YGTJB4UUB7K4K7C37ENOGTB73BCUMTUX73YM5VOIMBYMRIXW2) |
+| Receiver C2 (from part 1) | [`CAR722OHEQHGCCIZ4UCEOMJXTTE3XSBF2UXX6QE7RCHG6BVQV5ADFFRL`](https://stellar.expert/explorer/testnet/contract/CAR722OHEQHGCCIZ4UCEOMJXTTE3XSBF2UXX6QE7RCHG6BVQV5ADFFRL) |
+
+Wasm hashes: Latch smart account `554ec873bf24d08560cb9de62566a2e74f858f73ab2798f59aabdf7fb91d8cff`, Latch WebAuthn verifier `40a1203e89bdc485487f59abf59ab1d6fd3d7539dbc32b9c8f45e5a43cd33180`. The escrows were created by the same Trustless Work factory instances as parts 1 and 2.
+
+Passkey (public data only): credential id `mcS5Ih2JoeUrhw36TmFlv9C2wJo8My1DBrFIMfp6a5M`, P-256 public key `0430f8fe…cf5b63`.
+
+### Transactions (part 3)
+
+| Step | Result | Transaction |
+|---|---|---|
+| 9.0 upload Latch webauthn-verifier wasm (latch-contracts @ 7b2e669) | SUCCESS | [a321ee8192…](https://stellar.expert/explorer/testnet/tx/a321ee81928611afd903affdfd79544f8e9e5fb2ece9a523ca882d62fd60b480) |
+| 9.0 upload Latch smart-account wasm (latch-contracts @ 7b2e669) | SUCCESS | [1bbd05c984…](https://stellar.expert/explorer/testnet/tx/1bbd05c98472687fbcd5c1e949e49a7d2babf74f5f3b663286fdcc624696bdf2) |
+| 9.0 deploy Latch WebAuthn verifier (fresh instance) | SUCCESS | [89c9c6ab72…](https://stellar.expert/explorer/testnet/tx/89c9c6ab726fa9eb26f6db78169ca9dc021c47c6e49a7129645254b7b7484ac4) |
+| 9.1 deploy Latch smart account P (rule 0 signer = External(Latch WebAuthn verifier, passkey P-256 key ‖ credential id)) | SUCCESS | [19f0d00e73…](https://stellar.expert/explorer/testnet/tx/19f0d00e73b2e73a018de2812f5f2b623a9b782b10e31793c430d7086161167a) |
+| 9.1 seed P with 10 USDC (SAC balance, no trustline) | SUCCESS | [d8cd44a402…](https://stellar.expert/explorer/testnet/tx/d8cd44a40248e1f55f162f45dc9b55587ecbf623aed38776d96e1fcfea624a90) |
+| 9.2 deploy+initialize single-release escrow S via factory (approver=release_signer=passkey C, receiver=C2) | SUCCESS | [8883a93b2d…](https://stellar.expert/explorer/testnet/tx/8883a93b2dd6f9f705979655b7cac09466874b2e97bd591481ad042f028d9770) |
+| 9.3 fund_escrow S: passkey C signs (2 contexts: fund_escrow + USDC transfer, rule ids [0,0]) | SUCCESS | [09256d1889…](https://stellar.expert/explorer/testnet/tx/09256d188907a0e2a259011a947645bf994381102f223029eed30ba8318a247f) |
+| 9.4 change_milestone_status S (service provider G) | SUCCESS | [a77271e956…](https://stellar.expert/explorer/testnet/tx/a77271e9560782f53b542bd4246aa8de370116624496df83aca1ce6319ab2af1) |
+| 9n1 ON-CHAIN passkey signs the WRONG challenge (sha256(digest ‖ "tampered")): approve_milestone(0) on S | **FAILED on-chain** | [d7e0278664…](https://stellar.expert/explorer/testnet/tx/d7e0278664b8dc1d841c86a9e0d8b575a1e69290f594887bb5abf2c4b5b3c849) |
+| 9n2 ON-CHAIN valid passkey assertion, clientDataJSON origin altered after signing: approve_milestone(0) on S | **FAILED on-chain** | [7b95f128b3…](https://stellar.expert/explorer/testnet/tx/7b95f128b349ae3e5100a7a3dd5abaad72807caa10243104fa025d0c8be42af7) |
+| 9.5 approve_milestone(0) S: approver = passkey C | SUCCESS | [da8f76bccd…](https://stellar.expert/explorer/testnet/tx/da8f76bccda4f5ac30cd46419dae9a7d504410fefb97db65390a419509d036b0) |
+| 9.6 release_funds S: release_signer = passkey C | SUCCESS | [96a35755e3…](https://stellar.expert/explorer/testnet/tx/96a35755e394e4fed4c3d6a91eb4ad5b0de5d76ea4d1c8b15863d02659f7acf2) |
+| 9.2 deploy+initialize multi-release escrow MR via factory (approver=release_signer=passkey C, 2 milestones x 1.5 USDC -> C2) | SUCCESS | [7109e1bf97…](https://stellar.expert/explorer/testnet/tx/7109e1bf9745ca14fe26b6eda91de61fd19d97427eb29d2ce07f5d24b9515670) |
+| 9.3 fund_escrow MR: passkey C signs (2 contexts: fund_escrow + USDC transfer, rule ids [0,0]) | SUCCESS | [41a1d7f04b…](https://stellar.expert/explorer/testnet/tx/41a1d7f04bd62b36fddbf8500ed97ee8432f75a52287366aac400f8ad08c0a12) |
+| 9.4 change_milestone_status MR all milestones (service provider G) | SUCCESS | [d49bb635ae…](https://stellar.expert/explorer/testnet/tx/d49bb635ae25d8b276e721ed7ece3887b8e1808d7faf2af020f525ff02b9bb42) |
+| 9.5 approve_milestone(0) MR: approver = passkey C | SUCCESS | [ee7ff1ac7b…](https://stellar.expert/explorer/testnet/tx/ee7ff1ac7b22b1fb3d66c726f54c465c298e4cfe243abbbf73949098cc85053f) |
+| 9.5 approve_milestone(1) MR: approver = passkey C | SUCCESS | [50e53743e8…](https://stellar.expert/explorer/testnet/tx/50e53743e8ceb8e794c5d78f7c2105cee202f27cbfc0782b2a8f750cdc1fe531) |
+| 9.6 release_milestone_funds(0) MR: release_signer = passkey C | SUCCESS | [6b74764cb1…](https://stellar.expert/explorer/testnet/tx/6b74764cb1d5034a59df1bce93378470c79ab91a7c4c5b20a278cf1e7a3a1a54) |
+| 9.6 release_milestone_funds(1) MR: release_signer = passkey C | SUCCESS | [21514a10c5…](https://stellar.expert/explorer/testnet/tx/21514a10c5af40a86c3a56421df178af6563f00391c16e4c737e5e8ec8e3b808) |
+
+Every step marked "passkey C" was authorized only by a WebAuthn assertion checked by Latch's verifier inside P's `__check_auth`. The transaction source and fee payer is a testnet G account (Latch's relayer plays this role in production).
+
+### USDC balances (part 3)
+
+| Point | P | Escrow | C2 | Platform | TW fee |
+|---|---|---|---|---|---|
+| S before fund | 10 | 0 | 34.545 | 0.35 | 0.105 |
+| S after fund | 7 | 3 | 34.545 | 0.35 | 0.105 |
+| S after release | 7 | 0 | 37.506 | 0.38 | 0.114 |
+| MR after fund | 4 | 3 | 37.506 | 0.38 | 0.114 |
+| MR after both releases | 4 | 0 | 40.467 | 0.41 | 0.123 |
+
+### On-chain negative tests (part 3)
+
+Both were submitted with `forceSubmit`, so they are real transactions included in a ledger with status `FAILED` (`invoke_host_function: trapped`). Escrow S was unchanged, and the valid approval afterwards (9.5) succeeded.
+
+| Test | What was wrong | Result |
+|---|---|---|
+| 9n1 | The passkey signed a **different challenge**, `sha256(digest ‖ "tampered")`, which was submitted as the signature for the real entry | [d7e0278664…](https://stellar.expert/explorer/testnet/tx/d7e0278664b8dc1d841c86a9e0d8b575a1e69290f594887bb5abf2c4b5b3c849): Latch verifier error **3114** `ChallengeInvalid` |
+| 9n2 | A **valid** assertion for the right digest, but `clientDataJSON`'s `origin` was changed by one character after signing | [7b95f128b3…](https://stellar.expert/explorer/testnet/tx/7b95f128b349ae3e5100a7a3dd5abaad72807caa10243104fa025d0c8be42af7): host `failed secp256r1 verification` (the challenge still matched, so the signature check is what caught it) |
+
+### Repeat it with a real device: `docs/passkey-device.html`
+
+A small local page drives the same flow with your own passkey (Touch ID, Windows Hello, an Android or iPhone passkey over Chrome's QR "use a phone" option, or a security key). It is served only on localhost and is not deployed anywhere.
+
+```bash
+# after parts 1-3 have run once (reuses state/state.json: the relayer key, the factories, C2 and the Latch verifier)
+node passkey/server.mjs            # listens on 127.0.0.1:8787; PORT=9000 node passkey/server.mjs to change it
+# open http://localhost:8787/ in Chrome or Safari on the same machine
+```
+
+1. **Create a passkey.** Your device asks for Touch ID or similar. The page keeps the credential id and public key in `localStorage`, never the private key.
+2. **Deploy a Latch smart account for this passkey.** The server deploys a fresh Latch account with your passkey on rule 0 and seeds it with 10 testnet USDC.
+3. **New single-release escrow** (or multi-release). Your account is approver and release signer.
+4. **Fund**, **Approve** and **Release.** For each, the server builds the transaction, pauses inside the account's auth step and sends the page the auth digest. Your device signs it with the digest as the WebAuthn challenge, and the server submits. The log shows each hash.
+
+It has to be `http://localhost`, not `127.0.0.1` or a LAN IP: WebAuthn treats localhost as a secure context, and an IP address cannot be a relying-party id. A passkey created here is bound to `localhost` and only works on this page. The page was smoke-tested end to end with the same virtual authenticator (single-release: account [`CCXUQDUJ…`](https://stellar.expert/explorer/testnet/contract/CCXUQDUJJKOILPX5FZOF3DI6XSAMF6QLCLTY7W2P3QEP3OMNDK2SHRFZ), escrow [`CAT2DZPA…`](https://stellar.expert/explorer/testnet/contract/CAT2DZPABBW6YZPZUPRDEWESON44GRUT7UW7ZDCWQO6MJQ6ENVTXCCK5)). It has **not yet been run with a hardware passkey**.
+
+| Step | Result | Transaction |
+|---|---|---|
+| 9.1 deploy Latch smart account device (rule 0 signer = External(Latch WebAuthn verifier, passkey P-256 key ‖ credential id)) | SUCCESS | [87b9cd0e03…](https://stellar.expert/explorer/testnet/tx/87b9cd0e03b76586ebe9d0828c2a772d3868bcb7ac5cd9c5634dd6b624460513) |
+| 9.1 seed device with 10 USDC (SAC balance, no trustline) | SUCCESS | [d8f12f5256…](https://stellar.expert/explorer/testnet/tx/d8f12f5256c0cee5c1a5b38c64ca7c685b209b555a5e1eb9746cf2d77e20d16c) |
+| 9.2 deploy+initialize single-release escrow device via factory (approver=release_signer=passkey C, receiver=C2) | SUCCESS | [1f44c9430c…](https://stellar.expert/explorer/testnet/tx/1f44c9430c9d063de199a289ceadd94bfce4ff99dcbfb9ca3b4dca42a3e1110b) |
+| 9.3 fund_escrow device: passkey C signs (2 contexts: fund_escrow + USDC transfer, rule ids [0,0]) | SUCCESS | [a957ca43bc…](https://stellar.expert/explorer/testnet/tx/a957ca43bcc590ce68fe4c8dd5736b9b1200e3139cd9a7db0205fa42ad4e0710) |
+| 9.4 change_milestone_status device (service provider G) | SUCCESS | [e9b5de319a…](https://stellar.expert/explorer/testnet/tx/e9b5de319a31d87c251fddc29b0fdfbb28e4144c3cb63f38e28251c5c5eba827) |
+| 9.5 approve_milestone(0) device: approver = passkey C | SUCCESS | [09b9d749ce…](https://stellar.expert/explorer/testnet/tx/09b9d749ce47093079bf798f6cb1d6b197bf8c068b38e4e5e74867ec660062d6) |
+| 9.6 release_funds device: release_signer = passkey C | SUCCESS | [642c33c20f…](https://stellar.expert/explorer/testnet/tx/642c33c20f1fa6345eda9e81ff647da9f5542e42ece14e134abd27e586845b0b) |
+
+### What part 3 does not prove
+
+- **A hardware authenticator.** See the caveat above. The device page exists so this can be closed with a real phone or Touch ID.
+- **Latch's production stack.** The contracts are Latch's, built from source and freshly deployed. Latch's account factory, its deployed instances, its relayer (`latch-relayer`) and `latch-api` were not used. A testnet G account paid the fees.
+- **Origin binding on-chain.** Latch's verifier (like OpenZeppelin's) does not check `origin` or the rpId hash, by design. Phishing resistance comes from the browser and the authenticator. 9n2 shows a modified `clientDataJSON` still fails, because the signature covers it.
+- **Scoped passkey rules and passkey multisig.** P has only its admin rule. Combining a passkey with the scoped rules and the threshold policy from part 2 is the same mechanism with a different verifier, but it was not run.
+- **SEP-43 `signAuthEntry` in a wallet.** `passkeyAuth` in `passkey/core.mjs` does what that method would do for a Latch account. It is not exposed through a wallet API yet.
+
 ## How to run
 
 Requirements: Rust 1.84 or newer with the `wasm32v1-none` target (checked here with rustc 1.100.1), stellar-cli 25.2.0 or newer (checked here with 30.1.0), Node.js 22, and a network path to GitHub, crates.io, and the npm registry. The full testnet flow also needs friendbot and testnet RPC, and it spends testnet XLM.
@@ -256,6 +383,14 @@ FRESH=1 node run.mjs
 ./scripts/setup-tw-multi.sh
 stellar contract build --manifest-path sa/Cargo.toml --locked
 node run2.mjs
+
+# part 3 (real WebAuthn passkey via Latch's contracts); reuses parts 1-2 state; needs Google Chrome
+./scripts/setup-latch-contracts.sh   # clones 3K1-Labs/latch-contracts @ 7b2e669, builds smart-account + webauthn-verifier
+npm install                          # adds puppeteer-core (drives the system Chrome; CHROME=/path/to/chrome to override)
+node run3.mjs
+
+# optional: repeat with your own device passkey
+node passkey/server.mjs              # then open http://localhost:8787/
 ```
 
 `scripts/setup-tw-contracts.sh` does the clone, the detached checkout of `ec4182547a0258d4f81694fa596ab90c11a06bd0`, and the escrow build. It refuses to build a checkout that is already present at a different commit.
@@ -272,6 +407,8 @@ For each authorization entry addressed to C1, `signSmartAccountEntry` in `lib.mj
 2. Pick a context rule id for every context in the entry. `fund_escrow` needs two ids. `approve_milestone` and `release_funds` need one.
 3. Compute the 0.7.3 digest, `sha256(payload ‖ XDR(ScVal::Vec<u32>(context_rule_ids)))`, and sign it.
 4. Return the structured `AuthPayload`, `{ context_rule_ids, signers: Map<Signer, sig> }`, as the entry signature.
+
+For a Latch passkey signer the steps are the same, except that step 3 is a WebAuthn assertion with the digest as the challenge, and the signature value is the XDR of `WebAuthnSigData { authenticator_data, client_data, signature }` with a low-S `r ‖ s` signature. `passkeyAuth` in `passkey/core.mjs` implements it (part 3).
 
 A SEP-43-style `signAuthEntry` needs the wallet to choose a context rule per call and return that structured signature. A bare 64-byte signature does not satisfy `__check_auth` on this account. The fee-paying source stays a G account (the relayer, or the dApp).
 
@@ -295,7 +432,11 @@ OpenZeppelin 0.8.0 hashes a different preimage (an `AuthDigestPreimage` map that
 - `sa/account`, `sa/verifier`, `sa/fn-policy` are the smart account, the Ed25519 verifier and the function policy.
 - `sa/milestone-policy` is the function + milestone-index policy. `sa/threshold-policy` wraps OpenZeppelin `simple_threshold`.
 - `scripts/setup-tw-contracts.sh` clones and builds the single-release contracts at `ec41825`. `scripts/setup-tw-multi.sh` clones and builds multi-release v1 at `2e30adc`.
-- `state/` is created at runtime and gitignored. It holds testnet keys and results.
+- `run3.mjs` runs part 3 (headless Chrome + CDP virtual authenticator, Latch smart account + Latch WebAuthn verifier, single- and multi-release, two on-chain negatives).
+- `passkey/core.mjs` has the passkey auth-entry signer (`passkeyAuth`), the DER to low-S and `WebAuthnSigData` encoding, and the escrow actions. `passkey/server.mjs` is the localhost-only server for the device page.
+- `docs/passkey-device.html` is the page for a real device passkey (also used by `run3.mjs` for its ceremonies).
+- `scripts/setup-latch-contracts.sh` clones and builds Latch's contracts at `7b2e669` (gitignored `latch-contracts/`).
+- `state/` is created at runtime and gitignored. It holds testnet keys (including part 3's virtual-authenticator credential) and results.
 
 ## Viewer
 
@@ -432,6 +573,7 @@ Spike: [Trustless-Work/trustlesswork-spikes#180](https://github.com/Trustless-Wo
 | Security: unauthorized calls fail | Done | 6n1–6n6 (simulated) and 8n1–8n5 (**on-chain FAILED**) |
 | Security: improvements over key-based signing | Done | "Security improvements" below |
 | Bonus: multisig | Done | C3 |
+| Extra: real passkey (WebAuthn / secp256r1) as the escrow role's signer | Done (virtual authenticator); device page provided | Part 3: Latch smart account P + Latch WebAuthn verifier, escrows S and MR, negatives 9n1 and 9n2 |
 | Bonus: timelocked approvals | Investigated, not built | 0.7.3 has no timelock policy. `valid_until` is expiry only |
 | Bonus: `role.kind = smart` schema | Proposed | Section above |
 | Bonus: Viewer / Indexer visibility | Viewer assessed | The Viewer reads RPC directly, so C roles and our escrows qualify. The indexer was not assessed (needs an API key) |

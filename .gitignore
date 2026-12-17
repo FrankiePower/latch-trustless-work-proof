@@ -16,3 +16,6 @@ tw-multi/
 .env
 .env.*
 .DS_Store
+
+# Latch contracts, cloned by scripts/setup-latch-contracts.sh at commit 7b2e66930917a56c314009b8961a67cfa6b8c2db.
+latch-contracts/
